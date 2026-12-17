@@ -107,9 +107,14 @@ function syncGeometry() {{
         callDBus("{BUS_NAME}", "{OBJ_PATH}", "{IFACE_NAME}", "SetTargetGeometry", "", 0, 0, 0, 0, 0, 0);
         return;
     }}
-    if (_hookedGame !== gw && gw.frameGeometryChanged) {{
+    if (_hookedGame !== gw) {{
+        if (_hookedGame) {{
+            try {{ if (_hookedGame.frameGeometryChanged) _hookedGame.frameGeometryChanged.disconnect(syncGeometry); }} catch (e) {{}}
+            try {{ if (_hookedGame.minimizedChanged) _hookedGame.minimizedChanged.disconnect(syncGeometry); }} catch (e) {{}}
+        }}
         _hookedGame = gw;
-        gw.frameGeometryChanged.connect(syncGeometry);
+        if (gw.frameGeometryChanged) gw.frameGeometryChanged.connect(syncGeometry);
+        if (gw.minimizedChanged) gw.minimizedChanged.connect(syncGeometry);
     }}
     var cg = gw.clientGeometry || gw.frameGeometry;
     var vs = workspace.virtualScreenSize || {{width: 1920, height: 1080}};
@@ -234,8 +239,10 @@ class CompositorMonitor:
         self.backend_name: str = "none"
 
         self._lock = threading.Lock()
+        self._kwin_lock = threading.Lock()
         self._active: Tuple[str, str, str] = ("", "", "")
         self._target_geom: Optional[Tuple[int, int, int, int, int, int]] = None
+        self._last_emitted_geom: Optional[Tuple[int, int, int, int, int, int]] = None
         self._first_event = threading.Event()
         self._geom_event = threading.Event()
         self._stop_evt = threading.Event()
@@ -254,6 +261,8 @@ class CompositorMonitor:
         if cap == OVERLAY_CAPTION:
             return
         with self._lock:
+            if self._active == (cls, name, cap) and self._first_event.is_set():
+                return
             self._active = (cls, name, cap)
         self._first_event.set()
         cb = self.on_focus_change
@@ -265,9 +274,14 @@ class CompositorMonitor:
 
     def _emit_geom(self, geom: Tuple[int, int, int, int, int, int]) -> None:
         valid = geom[2] > 20 and geom[3] > 20
+        norm_geom = geom if valid else None
         with self._lock:
-            self._target_geom = geom if valid else None
+            changed = self._last_emitted_geom != geom or not self._geom_event.is_set()
+            self._last_emitted_geom = geom
+            self._target_geom = norm_geom
         self._geom_event.set()
+        if not changed:
+            return
         gcb = self.on_geometry_change
         if gcb:
             try:
@@ -323,33 +337,34 @@ class CompositorMonitor:
 
     # --- KDE Plasma 6 (KWin) ---
     def _reload_kwin_script(self) -> None:
-        assert self._conn is not None
-        script_dir = Path.home() / ".cache" / "droidloom-keymapper"
-        script_dir.mkdir(parents=True, exist_ok=True)
-        script_path = script_dir / "kwin_focus.js"
-        script_path.write_text(_build_kwin_js(self.target_package), encoding="utf-8")
+        with self._kwin_lock:
+            assert self._conn is not None
+            script_dir = Path.home() / ".cache" / "droidloom-keymapper"
+            script_dir.mkdir(parents=True, exist_ok=True)
+            script_path = script_dir / "kwin_focus.js"
+            script_path.write_text(_build_kwin_js(self.target_package), encoding="utf-8")
 
-        try:
-            self._conn.call_sync(
-                "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript",
-                GLib.Variant("(s)", (SCRIPT_PLUGIN_NAME,)), None, Gio.DBusCallFlags.NONE, 1500, None,
+            try:
+                self._conn.call_sync(
+                    "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript",
+                    GLib.Variant("(s)", (SCRIPT_PLUGIN_NAME,)), None, Gio.DBusCallFlags.NONE, 1500, None,
+                )
+            except Exception:
+                pass
+
+            res = self._conn.call_sync(
+                "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript",
+                GLib.Variant("(ss)", (str(script_path), SCRIPT_PLUGIN_NAME)),
+                GLib.VariantType("(i)"), Gio.DBusCallFlags.NONE, 2000, None,
             )
-        except Exception:
-            pass
+            script_id = int(res.unpack()[0])
+            if script_id < 0:
+                raise RuntimeError(f"KWin loadScript failed (id={script_id})")
 
-        res = self._conn.call_sync(
-            "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript",
-            GLib.Variant("(ss)", (str(script_path), SCRIPT_PLUGIN_NAME)),
-            GLib.VariantType("(i)"), Gio.DBusCallFlags.NONE, 2000, None,
-        )
-        script_id = int(res.unpack()[0])
-        if script_id < 0:
-            raise RuntimeError(f"KWin loadScript failed (id={script_id})")
-
-        self._conn.call_sync(
-            "org.kde.KWin", f"/Scripting/Script{script_id}", "org.kde.kwin.Script", "run",
-            None, None, Gio.DBusCallFlags.NONE, 2000, None,
-        )
+            self._conn.call_sync(
+                "org.kde.KWin", f"/Scripting/Script{script_id}", "org.kde.kwin.Script", "run",
+                None, None, Gio.DBusCallFlags.NONE, 2000, None,
+            )
 
     def _start_kwin(self, wait_timeout: float) -> bool:
         ready_evt = threading.Event()
@@ -444,6 +459,8 @@ class CompositorMonitor:
                 at = target.get("at", [0, 0])
                 sz = target.get("size", [0, 0])
                 self._emit_geom((int(at[0]), int(at[1]), int(sz[0]), int(sz[1]), sw, sh))
+            else:
+                self._emit_geom((0, 0, 0, 0, 0, 0))
         except Exception:
             pass
 
@@ -483,7 +500,7 @@ class CompositorMonitor:
                                 payload = line[14:]
                                 cls, _, cap = payload.partition(",")
                                 self._emit_active(cls, cls, cap)
-                            elif line.startswith(("movewindow>>", "resizewindow>>", "openwindow>>", "fullscreen>>")):
+                            elif line.startswith(("movewindow>>", "resizewindow>>", "openwindow>>", "closewindow>>", "fullscreen>>")):
                                 self._hypr_refresh_geometry()
                     except socket.timeout:
                         continue
@@ -498,21 +515,21 @@ class CompositorMonitor:
 
     # --- Sway ---
     @staticmethod
-    def _sway_msg(sock: socket.socket, mtype: int, payload: bytes = b"") -> Any:
+    def _recv_exact(sock: socket.socket, n: int) -> bytes:
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = sock.recv(n - len(buf))
+            if not chunk:
+                raise EOFError("Sway IPC socket closed")
+            buf.extend(chunk)
+        return bytes(buf)
+
+    @classmethod
+    def _sway_msg(cls, sock: socket.socket, mtype: int, payload: bytes = b"") -> Any:
         sock.sendall(struct.pack("=6sII", b"i3-ipc", len(payload), mtype) + payload)
-        hdr = b""
-        while len(hdr) < 14:
-            chunk = sock.recv(14 - len(hdr))
-            if not chunk:
-                raise EOFError("Sway IPC closed")
-            hdr += chunk
+        hdr = cls._recv_exact(sock, 14)
         _magic, length, _rtype = struct.unpack("=6sII", hdr)
-        body = b""
-        while len(body) < length:
-            chunk = sock.recv(length - len(body))
-            if not chunk:
-                raise EOFError("Sway IPC body closed")
-            body += chunk
+        body = cls._recv_exact(sock, length)
         return json.loads(body.decode(errors="replace"))
 
     def _sway_walk_tree(self, node: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
@@ -550,6 +567,8 @@ class CompositorMonitor:
             if target and "rect" in target:
                 r = target["rect"]
                 self._emit_geom((int(r["x"]), int(r["y"]), int(r["width"]), int(r["height"]), sw, sh))
+            else:
+                self._emit_geom((0, 0, 0, 0, 0, 0))
         except Exception:
             pass
 
@@ -574,17 +593,11 @@ class CompositorMonitor:
 
                 while not self._stop_evt.is_set():
                     try:
-                        hdr = s.recv(14)
-                        if not hdr:
-                            break
-                        if len(hdr) < 14:
-                            continue
+                        hdr = self._recv_exact(s, 14)
                         _m, length, _t = struct.unpack("=6sII", hdr)
-                        body = b""
-                        while len(body) < length:
-                            body += s.recv(length - len(body))
+                        body = self._recv_exact(s, length)
                         ev = json.loads(body.decode(errors="replace"))
-                        if ev.get("change") in ("focus", "move", "floating", "fullscreen_mode"):
+                        if ev.get("change") in ("focus", "move", "floating", "fullscreen_mode", "new", "close"):
                             self._sway_refresh_state()
                     except socket.timeout:
                         continue

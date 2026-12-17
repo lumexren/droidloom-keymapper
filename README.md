@@ -1,6 +1,6 @@
 # droidloom-keymapper
 
-Keyboard-to-touch keymapper for [Droidloom](https://github.com/denialwm/droidloom) on Linux. Supports tap, swipe, and `WASD` joystick bindings, Numpad keys, a visual profile editor with live game screenshots, and an on-screen touch overlay.
+Keyboard, mouse, and gamepad-to-touch keymapper for [Droidloom](https://github.com/denialwm/droidloom) on Linux. Supports tap (single, hold, rapid-fire repeat), swipe, `WASD` / analog joystick, multi-step macro, pinch-to-zoom, and FPS/TPS mouse aim bindings, with a visual profile editor, auto-profile switching, system tray support, and an on-screen touch overlay.
 
 ## Requirements
 
@@ -45,8 +45,9 @@ droidloom-keymapper --headless # run without GUI
 ```
 
 - Press `F8` anytime to toggle active/paused.
-- Use **Visual Editor / Calibrate** to drag tap, swipe, and `WASD` joystick markers onto a live screenshot (or load a PNG manually).
-- In the key capture dialog, press any key directly—including Numpad keys (`NUM0`–`NUM9`, `NUM+`, `NUM-`, `NUMENTER`) regardless of NumLock state.
+- Use **Visual Editor / Calibrate** to drag tap, swipe, joystick, mouse aim (`LMB`/`RMB`), macro, and pinch markers onto a live screenshot (or load a PNG manually), and edit per-binding properties (`Hold`, `Repeat Hz`, `Duration`, `Radius`, `Sensitivity`, `Scroll wheel zoom`).
+- In the key capture dialog, press any key or button directly—including Numpad (`NUM0`–`NUM9`), mouse side buttons (`MB4`, `MB5`), and gamepad buttons (`PAD_A`, `PAD_B`, `PAD_X`, `PAD_Y`, `PAD_L1`/`R1`/`L2`/`R2`)—or toggle **Auto Capture: OFF** to type key names manually.
+- Built-in profile templates (`Generic Starter`, `Endless Runner`, `MOBA / Brawl Stars`, `FPS / TPS`), JSON profile **Import / Export**, automatic profile switching on game focus, ADB device selector, and system tray integration.
 - Set `SCRCPY_SERVER_PATH=/path/to/scrcpy-server` if your distro installs it outside `/usr/share/scrcpy/scrcpy-server`.
 
 ### CLI flags

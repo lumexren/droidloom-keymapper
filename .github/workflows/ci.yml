@@ -20,7 +20,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends desktop-file-utils
 
       - name: Syntax check Python files
-        run: python3 -m py_compile *.py
+        run: python3 -m py_compile *.py tests/*.py
+
+      - name: Run unit tests
+        run: |
+          python3 -m pip install --break-system-packages evdev pillow
+          python3 -m unittest discover -s tests -v
 
       - name: Syntax check shell scripts & PKGBUILD
         run: bash -n install.sh packaging/droidloom-keymapper.sh packaging/deb/build-deb.sh packaging/aur/droidloom-keymapper/PKGBUILD packaging/aur/droidloom-keymapper-bin/PKGBUILD packaging/aur/droidloom-keymapper/droidloom-keymapper.install packaging/aur/release.sh

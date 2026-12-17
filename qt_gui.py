@@ -388,6 +388,7 @@ class KeyCaptureDialog(QDialog):
         self.setWindowTitle(title)
         self.setModal(True)
         self.engine = engine
+        self._capture_enabled: bool = engine is not None
         self.result_keys: Optional[List[str]] = None
 
         layout = QVBoxLayout(self)
@@ -402,11 +403,20 @@ class KeyCaptureDialog(QDialog):
         self.edit.setFont(QFont("Sans", 11, QFont.Weight.Bold))
         layout.addWidget(self.edit)
 
-        self.status_lbl = QLabel(
-            "Live capture active — press a physical key." if engine else "Enter key name(s)."
-        )
-        self.status_lbl.setStyleSheet(f"color: {GREEN if engine else MUTED};")
-        layout.addWidget(self.status_lbl)
+        status_row = QHBoxLayout()
+        self.status_lbl = QLabel()
+        status_row.addWidget(self.status_lbl, 1)
+
+        self.capture_btn = QPushButton()
+        if self.engine is not None:
+            self.capture_btn.setCheckable(True)
+            self.capture_btn.setChecked(True)
+            self.capture_btn.toggled.connect(self._set_capture_enabled)
+        else:
+            self.capture_btn.setText("Auto Capture: N/A")
+            self.capture_btn.setEnabled(False)
+        status_row.addWidget(self.capture_btn)
+        layout.addLayout(status_row)
 
         btns = QHBoxLayout()
         clear_btn = QPushButton("Clear")
@@ -424,10 +434,31 @@ class KeyCaptureDialog(QDialog):
         layout.addLayout(btns)
 
         self._captured_sig.connect(self._append_captured_key)
+        self._set_capture_enabled(self.engine is not None)
+
+    def _set_capture_enabled(self, enabled: bool) -> None:
+        self._capture_enabled = enabled and (self.engine is not None)
         if self.engine is not None:
-            self.engine.set_capture_callback(self._captured_sig.emit)
+            self.engine.set_capture_callback(self._captured_sig.emit if self._capture_enabled else None)
+            if self._capture_enabled:
+                self.capture_btn.setText("Auto Capture: ON")
+                self.capture_btn.setStyleSheet(
+                    f"background-color: {GREEN}; border-color: {GREEN}; color: #0b1215; font-weight: bold;"
+                )
+                self.status_lbl.setText("Live capture active — press a physical key.")
+                self.status_lbl.setStyleSheet(f"color: {GREEN};")
+            else:
+                self.capture_btn.setText("Auto Capture: OFF")
+                self.capture_btn.setStyleSheet("")
+                self.status_lbl.setText("Live capture paused — type key name(s) manually.")
+                self.status_lbl.setStyleSheet(f"color: {MUTED};")
+        else:
+            self.status_lbl.setText("Enter key name(s).")
+            self.status_lbl.setStyleSheet(f"color: {MUTED};")
 
     def _append_captured_key(self, key_name: str) -> None:
+        if not self._capture_enabled:
+            return
         disp = format_key_display(key_name)
         current = [x.strip() for x in self.edit.text().split(",") if x.strip()]
         if disp not in current:

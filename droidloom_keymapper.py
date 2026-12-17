@@ -82,6 +82,7 @@ def main() -> int:
     parser.add_argument("--serial", help="ADB device serial/address (default: auto-detect)", default=None)
     parser.add_argument("--profile", help="Initial profile Android package name (default: auto-detect)", default=None)
     parser.add_argument("--headless", action="store_true", help="Run in headless mode without GUI")
+    parser.add_argument("--version", action="version", version="droidloom-keymapper 1.1.0")
     parser.add_argument("--check", action="store_true", help="Verify system setup and connection, then exit")
     args = parser.parse_args()
 

@@ -1,7 +1,7 @@
 # Maintainer: lumexren <https://github.com/lumexren>
 
 pkgname=droidloom-keymapper
-pkgver=1.0.0
+pkgver=1.1.0
 pkgrel=1
 pkgdesc="Host-side keyboard-to-touch keymapper for Droidloom on Linux"
 arch=('any')

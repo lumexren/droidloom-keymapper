@@ -1,5 +1,5 @@
 Name:           droidloom-keymapper
-Version:        1.0.0
+Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Host-side keyboard-to-touch keymapper for Droidloom on Linux
 License:        GPL-3.0-only

@@ -56,9 +56,8 @@ ACTION_MOVE = 2
 TYPE_INJECT_TOUCH_EVENT = 2
 
 
-def detect_adb_serial(preferred: Optional[str] = None) -> str:
-    if preferred:
-        return preferred
+def list_adb_devices() -> list[str]:
+    """Return connected ADB device serials with Droidloom (10.177.*) prioritized."""
     res = subprocess.run(
         ["adb", "devices"],
         capture_output=True,
@@ -71,12 +70,48 @@ def detect_adb_serial(preferred: Optional[str] = None) -> str:
         parts = line.strip().split()
         if len(parts) >= 2 and parts[1] == "device":
             devices.append(parts[0])
+    devices.sort(key=lambda d: (0 if ("10.177." in d or "droidloom" in d.lower()) else 1, d))
+    return devices
+
+
+def detect_adb_serial(preferred: Optional[str] = None) -> str:
+    if preferred:
+        return preferred
+    devices = list_adb_devices()
     if not devices:
         raise RuntimeError("No connected ADB device found (is Droidloom running?)")
-    for d in devices:
-        if "10.177." in d or "droidloom" in d.lower():
-            return d
     return devices[0]
+
+
+def encode_touch_packet(
+    action: int,
+    pointer_id: int,
+    x: int,
+    y: int,
+    screen_w: int,
+    screen_h: int,
+    pressure: Optional[int] = None,
+) -> bytes:
+    """Encode a 32-byte scrcpy INJECT_TOUCH_EVENT binary control packet."""
+    if pointer_id < 1:
+        raise ValueError("pointer_id must be >= 1")
+    if pressure is None:
+        pressure = 0x0000 if action == ACTION_UP else 0xFFFF
+    x_clamped = max(0, min(int(x), max(1, int(screen_w) - 1)))
+    y_clamped = max(0, min(int(y), max(1, int(screen_h) - 1)))
+    return struct.pack(
+        "!BBqiiHHHII",
+        TYPE_INJECT_TOUCH_EVENT,
+        int(action),
+        int(pointer_id),
+        x_clamped,
+        y_clamped,
+        int(screen_w),
+        int(screen_h),
+        int(pressure),
+        0,
+        0,
+    )
 
 
 def _find_free_port() -> int:
@@ -230,6 +265,10 @@ class ScrcpyTouchClient:
             and self.proc.poll() is None
         )
 
+    def set_serial(self, serial: Optional[str]) -> None:
+        self._preferred_serial = serial
+        self.serial = serial
+
     def reconnect(self, connect_timeout: float = 6.0) -> bool:
         """Close any stale state, re-detect ADB, and reconnect scrcpy-server."""
         self.close()
@@ -252,25 +291,7 @@ class ScrcpyTouchClient:
         screen_h: int,
         pressure: Optional[int] = None,
     ) -> None:
-        if pointer_id < 1:
-            raise ValueError("pointer_id must be >= 1")
-        if pressure is None:
-            pressure = 0x0000 if action == ACTION_UP else 0xFFFF
-        x_clamped = max(0, min(int(x), max(1, int(screen_w) - 1)))
-        y_clamped = max(0, min(int(y), max(1, int(screen_h) - 1)))
-        pkt = struct.pack(
-            "!BBqiiHHHII",
-            TYPE_INJECT_TOUCH_EVENT,
-            int(action),
-            int(pointer_id),
-            x_clamped,
-            y_clamped,
-            int(screen_w),
-            int(screen_h),
-            int(pressure),
-            0,
-            0,
-        )
+        pkt = encode_touch_packet(action, pointer_id, x, y, screen_w, screen_h, pressure)
         with self._lock:
             if not self.sock:
                 self._connected = False
@@ -353,8 +374,47 @@ class ScrcpyTouchClient:
 
         self._executor.submit(_run)
 
+    def pinch(
+        self,
+        pid1: int,
+        pid2: int,
+        cx: int,
+        cy: int,
+        start_dist: int,
+        end_dist: int,
+        sw: int,
+        sh: int,
+        duration_ms: int = 120,
+        steps: int = 8,
+    ) -> None:
+        """Execute a smooth two-finger symmetric pinch-to-zoom gesture."""
+
+        def _run() -> None:
+            try:
+                n = max(1, int(steps))
+                step_sleep = max(0.004, (duration_ms / 1000.0) / n)
+                self.touch_down(pid1, cx - start_dist, cy, sw, sh)
+                self.touch_down(pid2, cx + start_dist, cy, sw, sh)
+                lx1, lx2 = cx - start_dist, cx + start_dist
+                for i in range(1, n + 1):
+                    time.sleep(step_sleep)
+                    t = i / n
+                    d = round(start_dist + (end_dist - start_dist) * t)
+                    lx1, lx2 = cx - d, cx + d
+                    self.touch_move(pid1, lx1, cy, sw, sh)
+                    self.touch_move(pid2, lx2, cy, sw, sh)
+                self.touch_up(pid1, lx1, cy, sw, sh)
+                self.touch_up(pid2, lx2, cy, sw, sh)
+            except Exception as exc:
+                print(f"[scrcpy-touch] pinch error: {exc}", file=sys.stderr, flush=True)
+
+        self._executor.submit(_run)
+
     def close(self) -> None:
         self._connected = False
+        prev_cancel = self._swipe_cancel
+        if prev_cancel is not None:
+            prev_cancel.set()
         with self._lock:
             if self.sock is not None:
                 try:
@@ -378,6 +438,14 @@ class ScrcpyTouchClient:
             except Exception:
                 pass
             self.port = None
+
+    def shutdown(self) -> None:
+        """Close connections and terminate the background worker pool."""
+        self.close()
+        try:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            pass
 
 
 class DroidloomWindowTracker:
@@ -403,9 +471,17 @@ class DroidloomWindowTracker:
         self._stop_evt = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
+    def set_serial(self, serial: Optional[str]) -> None:
+        with self._lock:
+            self._preferred_serial = serial
+            self.serial = serial
+
     def set_target_package(self, pkg: Optional[str]) -> None:
         with self._lock:
-            self.target_package = pkg
+            if pkg != self.target_package:
+                self.target_package = pkg
+                dw, dh = self.display_size
+                self.window_frame = (0, 0, dw, dh)
 
     def refresh(self) -> None:
         if not self.serial:
@@ -468,6 +544,8 @@ class DroidloomWindowTracker:
             self.focused_package = focused
             if frame is not None:
                 self.window_frame = frame
+            else:
+                self.window_frame = (0, 0, disp[0], disp[1])
 
     def start(self, interval: float = 5.0) -> None:
         self.refresh()
@@ -492,11 +570,13 @@ class DroidloomWindowTracker:
         with self._lock:
             return self.display_size, self.window_frame, self.focused_package
 
+    def get_orientation(self) -> str:
+        _, (l, t, r, b), _ = self.get_state()
+        return "landscape" if (r - l) >= (b - t) else "portrait"
+
     def norm_to_px(self, rx: float, ry: float) -> Tuple[int, int, int, int]:
-        """Convert normalized [0..1] window coords to (px, py, display_w, display_h)."""
-        (dw, dh), (l, t, r, b), _ = self.get_state()
+        """Lock-free conversion of normalized [0..1] window coords to (px, py, display_w, display_h)."""
+        (dw, dh), (l, t, r, b) = self.display_size, self.window_frame
         w = max(1, r - l)
         h = max(1, b - t)
-        px = round(l + rx * w)
-        py = round(t + ry * h)
-        return px, py, dw, dh
+        return round(l + rx * w), round(t + ry * h), dw, dh

@@ -61,7 +61,7 @@ def run_check(serial: str | None, package: str | None) -> int:
     client = ScrcpyTouchClient(serial=serial)
     client.start()
     print(f"[OK] scrcpy-server handshake succeeded (serial={client.serial}, port={client.port})")
-    client.close()
+    client.shutdown()
 
     fm = CompositorMonitor(target_package=prof["package"])
     if fm.start(wait_timeout=1.5):
@@ -129,7 +129,7 @@ def main() -> int:
             engine.stop()
             tracker.stop()
             focus_monitor.stop()
-            client.close()
+            client.shutdown()
             sys.exit(0)
 
         signal.signal(signal.SIGINT, _stop)

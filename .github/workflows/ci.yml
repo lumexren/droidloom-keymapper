@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install desktop-file-utils
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends desktop-file-utils
+
+      - name: Syntax check Python files
+        run: python3 -m py_compile *.py
+
+      - name: Syntax check shell scripts & PKGBUILD
+        run: bash -n install.sh packaging/droidloom-keymapper.sh packaging/deb/build-deb.sh packaging/aur/droidloom-keymapper/PKGBUILD packaging/aur/droidloom-keymapper-bin/PKGBUILD packaging/aur/droidloom-keymapper/droidloom-keymapper.install packaging/aur/release.sh
+
+      - name: Validate desktop entry
+        run: desktop-file-validate assets/droidloom-keymapper.desktop
+
+      - name: Install nfpm
+        run: |
+          echo 'deb [trusted=yes] https://repo.goreleaser.com/apt/ /' | sudo tee /etc/apt/sources.list.d/goreleaser.list
+          sudo apt-get update
+          sudo apt-get install -y nfpm
+
+      - name: Smoke-build .deb, .rpm, and Arch packages
+        env:
+          VERSION: "1.0.0"
+        run: |
+          mkdir -p dist
+          nfpm package -f packaging/nfpm.yaml -p deb -t dist/
+          nfpm package -f packaging/nfpm.yaml -p rpm -t dist/
+          nfpm package -f packaging/nfpm.yaml -p archlinux -t dist/

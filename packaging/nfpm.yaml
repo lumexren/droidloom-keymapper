@@ -1,0 +1,58 @@
+name: "droidloom-keymapper"
+arch: "all"
+platform: "linux"
+version: "${VERSION}"
+section: "games"
+priority: "optional"
+maintainer: "lumexren <https://github.com/lumexren>"
+description: "Host-side keyboard-to-touch keymapper for Droidloom on Linux"
+homepage: "https://github.com/lumexren/droidloom-keymapper"
+license: "GPL-3.0-only"
+
+overrides:
+  deb:
+    depends:
+      - python3
+      - python3-pyqt6
+      - python3-evdev
+      - python3-pil
+      - adb
+      - scrcpy
+  rpm:
+    depends:
+      - python3
+      - python3-pyqt6
+      - python3-evdev
+      - python3-pillow
+      - android-tools
+      - scrcpy
+  archlinux:
+    depends:
+      - python
+      - python-pyqt6
+      - python-evdev
+      - python-pillow
+      - android-tools
+      - scrcpy
+
+contents:
+  - src: "*.py"
+    dst: "/usr/share/droidloom-keymapper/"
+    file_info:
+      mode: 0644
+  - src: "packaging/droidloom-keymapper.sh"
+    dst: "/usr/bin/droidloom-keymapper"
+    file_info:
+      mode: 0755
+  - src: "assets/droidloom-keymapper.desktop"
+    dst: "/usr/share/applications/droidloom-keymapper.desktop"
+    file_info:
+      mode: 0644
+  - src: "assets/droidloom-keymapper.svg"
+    dst: "/usr/share/icons/hicolor/scalable/apps/droidloom-keymapper.svg"
+    file_info:
+      mode: 0644
+  - src: "LICENSE"
+    dst: "/usr/share/licenses/droidloom-keymapper/LICENSE"
+    file_info:
+      mode: 0644

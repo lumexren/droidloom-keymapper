@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Droidloom Keymapper
+GenericName=Android Game Keymapper
+Comment=Keyboard-to-touch keymapper for Droidloom on Linux
+Exec=droidloom-keymapper
+Icon=droidloom-keymapper
+Terminal=false
+Categories=Game;Utility;
+Keywords=droidloom;android;keymap;gaming;wayland;
+StartupWMClass=droidloom-keymapper
